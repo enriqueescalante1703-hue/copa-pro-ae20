@@ -1,0 +1,17 @@
+{
+  "name": "relay-launch-hyperframes",
+  "version": "1.0.0",
+  "description": "Relay launch film, deterministic HyperFrames composition",
+  "scripts": {
+    "preview": "hyperframes preview",
+    "lint": "hyperframes lint --json",
+    "render": "hyperframes render --output renders/relay-launch.mp4 --fps 60 --quality high --workers 1 --strict-all --no-best-effort",
+    "test": "node scripts/test-motion.mjs",
+    "postinstall": "node scripts/prepare-gsap.mjs"
+  },
+  "dependencies": {
+    "hyperframes": "0.8.166",
+    "gsap": "3.14.2"
+  },
+  "license": "MIT"
+}

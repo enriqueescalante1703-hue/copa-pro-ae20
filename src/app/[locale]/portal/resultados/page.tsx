@@ -1,0 +1,1 @@
+export default function Resultados(){return <main className="public-page"><span className="eyebrow">Últimos encuentros</span><h1>Resultados</h1><section className="public-grid"><article className="public-card"><p>Final</p><h3>Águilas 82 — 74 Leones</h3></article><article className="public-card"><p>Final</p><h3>Tigres 69 — 71 Guerreros</h3></article></section></main>}
