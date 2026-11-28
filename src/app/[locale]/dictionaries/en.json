@@ -3,6 +3,7 @@
   "tagline": "Where tournaments come alive",
   "nav": {
     "live": "Live",
+    "calendar": "Calendar",
     "tournaments": "Tournaments",
     "following": "Following",
     "signIn": "Sign in",

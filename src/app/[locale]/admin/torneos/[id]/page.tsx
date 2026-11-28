@@ -4,9 +4,9 @@ import { notFound } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { isLocale } from "@/app/[locale]/dictionaries";
 import { ClaimLinkButton } from "@/components/organizer/claim-link-button";
-import { addTournamentEntry, approveTournamentRoster, importClubRoster, reviewTournamentRequest, saveTournamentRoster, toggleTournamentPublication } from "./actions";
+import { addTournamentEntry, approveTournamentRoster, cancelTournamentRosterAmendment, importClubRoster, reviewTournamentRequest, saveTournamentRoster, startTournamentRosterAmendment, toggleTournamentPublication } from "./actions";
 
-type Props = { params: Promise<{ locale: string; id: string }>; searchParams: Promise<{ error?: string; added?: string; saved?: string; approved?: string; publication?: string; reviewed?: string; imported?: string }> };
+type Props = { params: Promise<{ locale: string; id: string }>; searchParams: Promise<{ error?: string; added?: string; saved?: string; approved?: string; amendment?: string; amendment_cancelled?: string; publication?: string; reviewed?: string; imported?: string }> };
 
 export default async function OrganizerTournamentPage({ params, searchParams }: Props) {
   const [{ locale, id }, query] = await Promise.all([params, searchParams]);
@@ -36,6 +36,9 @@ export default async function OrganizerTournamentPage({ params, searchParams }: 
   const { data: players } = versionIds.length
     ? await supabase.from("copa_roster_players").select("id,roster_version_id,display_name,jersey_number,photo_asset_id").in("roster_version_id", versionIds).order("jersey_number")
     : { data: [] };
+  const { data: amendments } = versionIds.length
+    ? await supabase.from("copa_roster_amendments").select("replacement_version_id,previous_version_id,reason,created_at,approved_at,cancelled_at").in("replacement_version_id", versionIds).order("created_at", { ascending: false })
+    : { data: [] };
   const mediaAssetIds = (players ?? []).map((player) => player.photo_asset_id).filter((assetId): assetId is string => Boolean(assetId));
   const { data: mediaAssets } = mediaAssetIds.length
     ? await supabase.from("copa_media_assets").select("id,storage_path").in("id", mediaAssetIds)
@@ -46,12 +49,30 @@ export default async function OrganizerTournamentPage({ params, searchParams }: 
     if (data?.signedUrl) rosterPhotoUrls.set(asset.id, data.signedUrl);
   }
 
-  const latestVersion = new Map<string, NonNullable<typeof versions>[number]>();
-  for (const version of versions ?? []) if (!latestVersion.has(version.entry_id)) latestVersion.set(version.entry_id, version);
+  const newestVersion = new Map<string, NonNullable<typeof versions>[number]>();
+  const editableVersion = new Map<string, NonNullable<typeof versions>[number]>();
+  const approvedVersion = new Map<string, NonNullable<typeof versions>[number]>();
+  for (const version of versions ?? []) {
+    if (!newestVersion.has(version.entry_id)) newestVersion.set(version.entry_id, version);
+    if (!editableVersion.has(version.entry_id) && ["draft", "submitted"].includes(version.status)) editableVersion.set(version.entry_id, version);
+    if (!approvedVersion.has(version.entry_id) && ["approved", "locked"].includes(version.status)) approvedVersion.set(version.entry_id, version);
+  }
+  const displayVersion = new Map<string, NonNullable<typeof versions>[number]>();
+  for (const entry of entries ?? []) {
+    const version = editableVersion.get(entry.id) ?? approvedVersion.get(entry.id) ?? newestVersion.get(entry.id);
+    if (version) displayVersion.set(entry.id, version);
+  }
   const rosterByVersion = new Map<string, string[]>();
   for (const player of players ?? []) {
     const line = player.jersey_number === null ? player.display_name : `${player.display_name} | ${player.jersey_number}`;
     rosterByVersion.set(player.roster_version_id, [...(rosterByVersion.get(player.roster_version_id) ?? []), line]);
+  }
+  const amendmentByVersion = new Map((amendments ?? []).map((amendment) => [amendment.replacement_version_id, amendment]));
+  const versionById = new Map((versions ?? []).map((item) => [item.id, item]));
+  const amendmentsByEntry = new Map<string, NonNullable<typeof amendments>>();
+  for (const item of amendments ?? []) {
+    const entryId = versionById.get(item.replacement_version_id)?.entry_id;
+    if (entryId) amendmentsByEntry.set(entryId, [...(amendmentsByEntry.get(entryId) ?? []), item]);
   }
   const sportName = tournament.sport === "football" ? spanish ? "Fútbol" : "Football"
     : tournament.sport === "basketball" ? spanish ? "Baloncesto" : "Basketball" : spanish ? "Béisbol" : "Baseball";
@@ -73,12 +94,18 @@ export default async function OrganizerTournamentPage({ params, searchParams }: 
                 : query.error === "request" ? spanish ? "No se pudo revisar la solicitud." : "Could not review the application."
                   : query.error === "import" ? spanish ? "No se pudo importar el plantel base. Verifica que exista y que la plantilla del torneo esté vacía." : "Could not import the base roster. Make sure it exists and the tournament roster is empty."
                     : query.imported ? spanish ? `Se importaron ${query.imported} jugadores al borrador del torneo.` : `Imported ${query.imported} players to the tournament draft.`
-                  : query.reviewed ? spanish ? "Solicitud revisada." : "Application reviewed."
+                  : query.error === "amendment_reason" ? spanish ? "Escribe un motivo de al menos 8 caracteres." : "Enter a reason with at least 8 characters."
+                    : query.error === "amendment" ? spanish ? "No se pudo preparar una nueva versión. Comprueba que no haya otro borrador abierto." : "Could not prepare a new version. Check that no other draft is open."
+                      : query.error === "amendment_live" ? spanish ? "Espera a que terminen o se pausen todos los partidos activos del equipo antes de cambiar su plantilla." : "Wait until all of this team's active matches finish or pause before changing its roster."
+                  : query.amendment_cancelled ? spanish ? "Borrador de enmienda descartado; la plantilla aprobada y el historial se conservaron." : "Amendment draft discarded; the approved roster and history were preserved."
+                    : query.error === "amendment_cancel" ? spanish ? "No se pudo descartar el borrador. Puede que ya haya sido aprobado o que el partido esté activo." : "Could not discard the draft. It may already be approved or a match may be active."
+                      : query.amendment ? spanish ? "Borrador de cambio creado desde la plantilla aprobada. Revisa y aprueba la nueva versión." : "Change draft created from the approved roster. Review and approve the new version."
+                        : query.reviewed ? spanish ? "Solicitud revisada." : "Application reviewed."
                 : "";
 
   const addAction = addTournamentEntry.bind(null, locale, id);
   const liveCount = (matches ?? []).filter((match) => match.status === "live").length;
-  const approvedCount = (versions ?? []).filter((version) => version.status === "approved" || version.status === "locked").length;
+  const approvedCount = approvedVersion.size;
   const publicationAction = toggleTournamentPublication.bind(null, locale, id);
 
   return (
@@ -116,21 +143,33 @@ export default async function OrganizerTournamentPage({ params, searchParams }: 
         {entries?.length ? <div className="entry-roster-list">{entries.map((entry) => {
           const snapshot = entry.team_snapshot && typeof entry.team_snapshot === "object" ? entry.team_snapshot as Record<string, unknown> : {};
           const teamName = typeof snapshot.name === "string" ? snapshot.name : entry.provisional_team_name ?? (spanish ? "Equipo" : "Team");
-          const version = latestVersion.get(entry.id);
+          const version = displayVersion.get(entry.id);
           const approved = version?.status === "approved" || version?.status === "locked";
           const saveAction = saveTournamentRoster.bind(null, locale, id, entry.id);
           const approveAction = approveTournamentRoster.bind(null, locale, id, entry.id);
+          const amendmentAction = startTournamentRosterAmendment.bind(null, locale, id, entry.id);
+          const cancelAmendmentAction = cancelTournamentRosterAmendment.bind(null, locale, id, entry.id);
           const importAction = importClubRoster.bind(null, locale, id, entry.id);
           const initialRoster = version ? (rosterByVersion.get(version.id) ?? []).join("\n") : "";
-          return <article className="entry-roster-card" key={entry.id}>
+          const amendment = version ? amendmentByVersion.get(version.id) : undefined;
+          const entryAmendments = amendmentsByEntry.get(entry.id) ?? [];
+          const currentRosterRows = version ? rosterByVersion.get(version.id) ?? [] : [];
+          const priorRosterRows = amendment ? rosterByVersion.get(amendment.previous_version_id) ?? [] : [];
+          const addedRosterRows = currentRosterRows.filter((row) => !priorRosterRows.includes(row));
+          const removedRosterRows = priorRosterRows.filter((row) => !currentRosterRows.includes(row));
+          return <article className="entry-roster-card" id={`entry-${entry.id}`} key={entry.id}>
             <div className="entry-roster-heading"><div><span>{categories?.find((category) => category.id === entry.category_id)?.name}</span><h3>{teamName}</h3></div><div className="entry-roster-heading-actions">{!entry.team_id && <ClaimLinkButton locale={locale} endpoint={`/${locale}/admin/torneos/${id}/entries/${entry.id}/claim`} />}<span className={approved ? "roster-lock-status" : "roster-draft-status"}>{approved ? <><LockKeyhole size={13} />{spanish ? "PLANTILLA CERRADA" : "ROSTER LOCKED"}</> : spanish ? "BORRADOR" : "DRAFT"}</span></div></div>
-            {approved ? <div className="approved-roster"><p><LockKeyhole size={15} />{spanish ? "Esta plantilla quedó aprobada para el torneo y no admite cambios." : "This roster has been approved for the tournament and can no longer be changed."}</p><ul>{(rosterByVersion.get(version?.id ?? "") ?? []).map((name, index) => <li key={`${name}-${index}`}>{name}</li>)}</ul></div> : <>
+            {amendment && <p className="roster-amendment-reason"><strong>{spanish ? "Motivo de la enmienda:" : "Amendment reason:"}</strong> {amendment.reason}{amendment.approved_at ? ` · ${spanish ? "Aprobada" : "Approved"}` : ` · ${spanish ? "Pendiente de aprobación" : "Awaiting approval"}`}</p>}
+            {amendment && <details className="roster-amendment-details" open={!amendment.approved_at}><summary>{spanish ? `Revisar diferencias · +${addedRosterRows.length} / −${removedRosterRows.length}` : `Review changes · +${addedRosterRows.length} / −${removedRosterRows.length}`}</summary><div className="roster-amendment-diff"><div><strong>{spanish ? "Agregados o modificados" : "Added or changed"}</strong><ul>{addedRosterRows.length ? addedRosterRows.map((row) => <li key={`add-${row}`}>+ {row}</li>) : <li>{spanish ? "Sin cambios" : "No changes"}</li>}</ul></div><div><strong>{spanish ? "Retirados o reemplazados" : "Removed or replaced"}</strong><ul>{removedRosterRows.length ? removedRosterRows.map((row) => <li key={`remove-${row}`}>− {row}</li>) : <li>{spanish ? "Sin cambios" : "No changes"}</li>}</ul></div></div></details>}
+            {entryAmendments.length > 0 && <details className="roster-amendment-details"><summary>{spanish ? `Historial de cambios · ${entryAmendments.length}` : `Change history · ${entryAmendments.length}`}</summary><ol className="roster-amendment-history">{entryAmendments.map((item) => <li key={item.replacement_version_id}><strong>{spanish ? "Versión" : "Version"} {versionById.get(item.replacement_version_id)?.version_number}</strong><span>{item.reason}</span><small>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(item.created_at))} · {item.approved_at ? spanish ? "Aprobada" : "Approved" : item.cancelled_at ? spanish ? "Descartada" : "Discarded" : spanish ? "Pendiente" : "Pending"}</small></li>)}</ol></details>}
+            {approved ? <div className="approved-roster"><p><LockKeyhole size={15} />{spanish ? "Esta versión queda archivada para los partidos disputados. Para una excepción, prepara una nueva versión con motivo; el historial se conserva." : "This version stays archived for past matches. For an exception, prepare a new version with a reason; history is preserved."}</p><ul>{(rosterByVersion.get(version?.id ?? "") ?? []).map((name, index) => <li key={`${name}-${index}`}>{name}</li>)}</ul><details className="roster-amendment-details"><summary>{spanish ? "Preparar cambio autorizado" : "Prepare an authorized change"}</summary><form className="roster-amendment-form" action={amendmentAction}><label className="kit-field"><span>{spanish ? "Motivo del cambio" : "Reason for the change"}</span><textarea name="reason" minLength={8} maxLength={500} rows={2} required placeholder={spanish ? "Describe por qué se necesita esta excepción" : "Explain why this exception is needed"} /></label><button className="kit-button secondary" type="submit">{spanish ? "Crear borrador de cambio" : "Create change draft"}</button></form></details></div> : <>
               {entry.team_id && !initialRoster && <form className="roster-import-form" action={importAction}><span>{spanish ? "Usar el plantel base como borrador; podrás ajustarlo antes de aprobarlo." : "Use the club roster as a draft; you can adjust it before approval."}</span><button className="kit-button secondary" type="submit">{spanish ? "Importar plantel del club" : "Import club roster"}</button></form>}
               <form className="roster-edit-form" action={saveAction}>
                 <label className="kit-field"><span>{spanish ? "Una persona por línea · puedes agregar el número después de |" : "One person per line · add the number after |"}</span><textarea name="roster" defaultValue={initialRoster} rows={5} placeholder={spanish ? "Valeria Pérez | 10\nMaría Gómez | 7" : "Alex Morgan | 10\nJordan Lee | 7"} required /></label>
                 <div><button className="kit-button secondary" type="submit">{spanish ? "Guardar plantilla" : "Save roster"}</button></div>
               </form>
               {initialRoster && <form className="roster-approve-form" action={approveAction}><span>{spanish ? "Al aprobarla, los nombres y números quedan congelados para esta edición." : "Approval freezes these names and numbers for this edition."}</span><button className="kit-button primary" type="submit"><ShieldCheck size={15} />{spanish ? "Aprobar y cerrar plantilla" : "Approve and lock roster"}</button></form>}
+              {amendment && !amendment.approved_at && <details className="roster-amendment-cancel"><summary>{spanish ? "Descartar este borrador" : "Discard this draft"}</summary><form action={cancelAmendmentAction}><input type="hidden" name="version_id" value={version?.id ?? ""} /><p>{spanish ? "La versión aprobada seguirá activa. El borrador descartado se conservará en el historial." : "The approved version will remain active. The discarded draft will stay in history."}</p><button className="kit-button secondary" type="submit">{spanish ? "Confirmar descarte" : "Confirm discard"}</button></form></details>}
             </>}
           </article>;
         })}</div> : <div className="organizer-empty"><Users size={22} /><p>{spanish ? "Todavía no has agregado equipos. Puedes crearlos aquí o vincular un club existente." : "No teams yet. Create a tournament team here or link an existing club."}</p></div>}

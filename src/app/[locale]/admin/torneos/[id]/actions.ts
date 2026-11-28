@@ -146,6 +146,10 @@ function hasDuplicateNumbers(players: ReturnType<typeof rosterRows>) {
   const numbers = players.map((player) => player.jersey_number).filter((number): number is number => number !== null);
   return new Set(numbers).size !== numbers.length;
 }
+function hasDuplicateNames(players: ReturnType<typeof rosterRows>) {
+  const names = players.map((player) => player.display_name.toLocaleLowerCase());
+  return new Set(names).size !== names.length;
+}
 
 export async function addTournamentEntry(localeValue: string, tournamentId: string, formData: FormData) {
   const { locale, supabase, tournament, user } = await organizerContext(localeValue, tournamentId);
@@ -190,7 +194,7 @@ export async function saveTournamentRoster(localeValue: string, tournamentId: st
   const { data: entry } = await supabase.from("copa_entries").select("id,tournament_id").eq("id", entryId).eq("tournament_id", tournamentId).maybeSingle();
   if (!entry) redirect(`/${locale}/admin/torneos/${tournamentId}`);
   const names = rosterRows(String(formData.get("roster") ?? ""));
-  if (!names.length || hasDuplicateNumbers(names)) redirect(`/${locale}/admin/torneos/${tournamentId}?error=roster`);
+  if (!names.length || hasDuplicateNumbers(names) || hasDuplicateNames(names)) redirect(`/${locale}/admin/torneos/${tournamentId}?error=roster`);
   const { data: version } = await supabase.from("copa_roster_versions").select("id,status").eq("entry_id", entryId).in("status", ["draft", "submitted"]).maybeSingle();
   if (!version) redirect(`/${locale}/admin/torneos/${tournamentId}?error=locked`);
   const { error } = await supabase.rpc("copa_save_roster", {
@@ -219,9 +223,31 @@ export async function approveTournamentRoster(localeValue: string, tournamentId:
   if (!version) redirect(`/${locale}/admin/torneos/${tournamentId}?error=locked`);
   const { count } = await supabase.from("copa_roster_players").select("id", { count: "exact", head: true }).eq("roster_version_id", version.id);
   if (!count) redirect(`/${locale}/admin/torneos/${tournamentId}?error=roster`);
-  const { error } = await supabase.from("copa_roster_versions").update({ status: "approved", locked_at: new Date().toISOString() }).eq("id", version.id);
+  const { error } = await supabase.rpc("copa_approve_roster_version", { target_version_id: version.id });
+  if (error?.message.toLowerCase().includes("at least one player")) redirect(`/${locale}/admin/torneos/${tournamentId}?error=roster`);
   if (error) redirect(`/${locale}/admin/torneos/${tournamentId}?error=locked`);
   redirect(`/${locale}/admin/torneos/${tournamentId}?approved=1`);
+}
+
+export async function startTournamentRosterAmendment(localeValue: string, tournamentId: string, entryId: string, formData: FormData) {
+  const { locale, supabase } = await organizerContext(localeValue, tournamentId);
+  const reason = String(formData.get("reason") ?? "").trim().slice(0, 500);
+  if (reason.length < 8) redirect(`/${locale}/admin/torneos/${tournamentId}?error=amendment_reason`);
+  const { data: version, error } = await supabase.rpc("copa_start_roster_amendment", {
+    target_entry_id: entryId,
+    amendment_reason: reason,
+  });
+  if (error?.message.toLowerCase().includes("matches is active")) redirect(`/${locale}/admin/torneos/${tournamentId}?error=amendment_live`);
+  if (error || !version) redirect(`/${locale}/admin/torneos/${tournamentId}?error=amendment`);
+  redirect(`/${locale}/admin/torneos/${tournamentId}?amendment=1`);
+}
+
+export async function cancelTournamentRosterAmendment(localeValue: string, tournamentId: string, entryId: string, formData: FormData) {
+  const { locale, supabase } = await organizerContext(localeValue, tournamentId);
+  const versionId = String(formData.get("version_id") ?? "");
+  const { error } = await supabase.rpc("copa_cancel_roster_amendment", { target_version_id: versionId });
+  if (error) redirect(`/${locale}/admin/torneos/${tournamentId}?error=amendment_cancel`);
+  redirect(`/${locale}/admin/torneos/${tournamentId}?amendment_cancelled=1#entry-${entryId}`);
 }
 
 export async function toggleTournamentPublication(localeValue: string, tournamentId: string, _formData: FormData) {
@@ -290,11 +316,9 @@ export async function updateTournamentMatchSchedule(localeValue: string, tournam
   if (dateTime && !schedule) redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?error=schedule`);
   const venue = String(formData.get("venue_name") ?? "").trim().slice(0, 120) || null;
   const roundLabel = String(formData.get("round_label") ?? "").trim().slice(0, 80) || null;
-  const { error } = await supabase.from("copa_matches").update({
-    scheduled_at: schedule, timezone_iana: tournament.timezone_iana, venue_name: venue, round_label: roundLabel,
-    status: match.status === "postponed" && schedule ? "scheduled" : match.status,
-    updated_at: new Date().toISOString(),
-  }).eq("id", matchId);
+  const { error } = await supabase.rpc("copa_update_match_schedule", {
+    target_match_id: matchId, target_scheduled_at: schedule, target_venue_name: venue, target_round_label: roundLabel,
+  });
   if (error) redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?error=schedule`);
   redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?saved=1`);
 }
@@ -307,11 +331,6 @@ export async function changeMatchStatus(localeValue: string, tournamentId: strin
   if (nextStatus === "live" && (!match.home_entry_id || !match.away_entry_id)) redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?error=teams`);
   const transitions: Record<string, string[]> = { scheduled: ["live", "postponed", "cancelled"], paused: ["live", "finished"], live: ["paused", "finished"] };
   if (!transitions[match.status]?.includes(nextStatus)) redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?error=status`);
-  if (nextStatus === "finished") {
-    const { error } = await supabase.rpc("copa_finish_match", { target_match_id: matchId });
-    if (error) redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?error=status`);
-    redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}`);
-  }
   if (nextStatus === "live") {
     const entryIds = [match.home_entry_id, match.away_entry_id].filter((entryId): entryId is string => Boolean(entryId));
     const { data: rosters } = entryIds.length === 2
@@ -319,9 +338,9 @@ export async function changeMatchStatus(localeValue: string, tournamentId: strin
       : { data: [] };
     if (new Set((rosters ?? []).map((roster) => roster.entry_id)).size !== 2) redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?error=roster`);
   }
-  const updates: Record<string, unknown> = { status: nextStatus, updated_at: new Date().toISOString() };
-  if (nextStatus === "live" && match.status === "scheduled") updates.live_started_at = new Date().toISOString();
-  const { error } = await supabase.from("copa_matches").update(updates).eq("id", matchId);
+  const { error } = await supabase.rpc("copa_change_match_status", { target_match_id: matchId, target_status: nextStatus });
+  if (error?.message.toLowerCase().includes("overtime")) redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?error=overtime`);
+  if (error?.message.toLowerCase().includes("rosters must be approved")) redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?error=roster`);
   if (error) redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}?error=status`);
   redirect(`/${locale}/admin/torneos/${tournamentId}/partidos/${matchId}`);
 }

@@ -8,6 +8,7 @@ export type PublicTournament = {
   discipline: string;
   starts_on: string | null;
   status: "registration" | "active" | "finished";
+  isLive?: boolean;
   description: string | null;
   timezone_iana: string;
 };
@@ -25,7 +26,8 @@ export async function findPublicTournaments(filters: {
       .eq("visibility", "public")
       .not("published_at", "is", null)
       .in("status", ["registration", "active", "finished"])
-      .limit(60);
+      .order("updated_at", { ascending: false })
+      .limit(100);
 
     if (filters.sport && filters.sport !== "all") request = request.eq("sport", filters.sport);
     const term = filters.query?.trim().replace(/[%_*(),]/g, " ").slice(0, 80);
@@ -36,12 +38,15 @@ export async function findPublicTournaments(filters: {
 
     const tournaments = data as unknown as (PublicTournament & { updated_at: string })[];
     const tournamentIds = tournaments.map((tournament) => tournament.id);
-    const [{ data: liveMatches }, { data: acceptedEntries }] = tournamentIds.length && filters.sort !== "recent"
+    const [{ data: liveMatches }, { data: acceptedEntries }] = tournamentIds.length
       ? await Promise.all([
         supabase.from("copa_matches").select("tournament_id").in("tournament_id", tournamentIds).eq("status", "live"),
-        supabase.from("copa_entries").select("tournament_id").in("tournament_id", tournamentIds).eq("status", "accepted"),
+        filters.sort === "recent"
+          ? Promise.resolve({ data: [] })
+          : supabase.from("copa_entries").select("tournament_id").in("tournament_id", tournamentIds).eq("status", "accepted"),
       ])
       : [{ data: [] }, { data: [] }];
+    const liveTournamentIds = new Set((liveMatches ?? []).map((match) => match.tournament_id));
     const interest = new Map<string, number>();
     for (const match of liveMatches ?? []) interest.set(match.tournament_id, (interest.get(match.tournament_id) ?? 0) + 10);
     for (const entry of acceptedEntries ?? []) interest.set(entry.tournament_id, (interest.get(entry.tournament_id) ?? 0) + 1);
@@ -51,7 +56,7 @@ export async function findPublicTournaments(filters: {
         || (a.status === "active" ? 0 : a.status === "registration" ? 1 : 2) - (b.status === "active" ? 0 : b.status === "registration" ? 1 : 2)
         || (a.starts_on ?? "9999-12-31").localeCompare(b.starts_on ?? "9999-12-31");
     });
-    return tournaments.slice(0, 24);
+    return tournaments.slice(0, 24).map((tournament) => ({ ...tournament, isLive: liveTournamentIds.has(tournament.id) }));
   } catch {
     return [];
   }

@@ -18,9 +18,14 @@ export function FollowToggle({ tournament, labels }: FollowToggleProps) {
   const [storageAvailable, setStorageAvailable] = useState(true);
 
   useEffect(() => {
-    const result = readLocalFollows();
-    setIsFollowing(result.value.some((item) => item.tournamentId === tournament.tournamentId));
-    setStorageAvailable(result.persisted);
+    const sync = () => {
+      const result = readLocalFollows();
+      setIsFollowing(result.value.some((item) => item.tournamentId === tournament.tournamentId));
+      setStorageAvailable(result.persisted);
+    };
+    sync();
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
   }, [tournament.tournamentId]);
 
   function toggleFollow() {

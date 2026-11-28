@@ -20,6 +20,7 @@ export default async function TeamSettingsPage({ params, searchParams }: {
   if (!team) notFound();
   const { data: players } = await supabase.from("copa_team_players")
     .select("id,display_name,default_jersey_number,photo_asset_id").eq("team_id", id).order("default_jersey_number");
+  const { data: tournaments } = await supabase.rpc("copa_list_team_tournaments", { target_team_id: id });
   const updateAction = updateTeamAction.bind(null, locale, id);
   const rosterAction = saveTeamRosterAction.bind(null, locale, id);
   const playerLines = (players ?? []).map((player) => player.default_jersey_number === null ? player.display_name : `${player.display_name} | ${player.default_jersey_number}`).join("\n");
@@ -66,6 +67,29 @@ export default async function TeamSettingsPage({ params, searchParams }: {
         <p>{spanish ? "Máximo 40 jugadores. Los nombres y números de una plantilla aprobada en un torneo no cambian al editar este plantel." : "Up to 40 players. Editing this roster never changes names or numbers in an approved tournament roster."}</p>
         <button className="kit-button primary" type="submit"><Save size={15} />{spanish ? "Guardar plantel base" : "Save base roster"}</button>
       </form>
+    </section>
+    <section className="team-settings-section team-tournament-section"><div className="organizer-section-heading"><div><p className="section-kicker">{spanish ? "EDICIONES" : "TOURNAMENTS"}</p><h2>{spanish ? "Este equipo compite en" : "This team competes in"}</h2><p>{spanish ? "Cada torneo guarda su propia plantilla. Los cambios del plantel base no afectan las ediciones vinculadas." : "Each tournament keeps its own roster. Base roster changes do not affect linked editions."}</p></div><span className="team-tournament-count">{tournaments?.length ?? 0}</span></div>
+      {tournaments?.length ? <div className="team-tournament-list">{tournaments.map((entry) => {
+        const rosterReady = entry.roster_status === "approved" || entry.roster_status === "locked";
+        const tournamentStatus = entry.tournament_status === "registration" ? spanish ? "Inscripciones" : "Registration"
+          : entry.tournament_status === "active" ? spanish ? "En curso" : "In progress"
+            : entry.tournament_status === "finished" ? spanish ? "Finalizado" : "Finished"
+              : entry.tournament_status === "cancelled" ? spanish ? "Cancelado" : "Cancelled"
+                : spanish ? "Borrador" : "Draft";
+        const entryStatus = entry.entry_status === "accepted" ? spanish ? "Participación confirmada" : "Entry accepted"
+          : entry.entry_status === "invited" ? spanish ? "Invitación pendiente" : "Invitation pending"
+            : entry.entry_status === "requested" ? spanish ? "Solicitud pendiente" : "Application pending"
+              : entry.entry_status === "waitlisted" ? spanish ? "En lista de espera" : "Waitlisted"
+                : entry.entry_status === "withdrawn" ? spanish ? "Retirado" : "Withdrawn"
+                  : entry.entry_status === "disqualified" ? spanish ? "Descalificado" : "Disqualified"
+                    : entry.entry_status === "rejected" ? spanish ? "Rechazado" : "Rejected"
+                      : spanish ? "Pendiente" : "Pending";
+        const startDate = entry.starts_on ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(new Date(`${entry.starts_on}T12:00:00`)) : null;
+        const content = <><div className="team-tournament-main"><div><span>{entry.category_name}</span><h3>{entry.tournament_name}</h3></div><span className={`team-tournament-roster ${rosterReady ? "is-approved" : ""}`}>{rosterReady ? spanish ? "Plantilla aprobada" : "Roster approved" : entry.roster_status === "draft" || entry.roster_status === "submitted" ? spanish ? "Plantilla en preparación" : "Roster in progress" : spanish ? "Sin plantilla" : "No roster yet"}</span></div><div className="team-tournament-meta"><span>{entryStatus}</span><span>{tournamentStatus}</span><span>{entry.roster_player_count} {spanish ? "jugadores" : "players"}</span>{startDate && <span>{startDate}</span>}</div></>;
+        return entry.tournament_visibility === "public" && entry.tournament_status !== "draft"
+          ? <Link className="team-tournament-card" href={`/${locale === "es" ? "torneos" : "tournaments"}/${entry.tournament_slug}`} key={entry.entry_id}>{content}</Link>
+          : <article className="team-tournament-card is-private" key={entry.entry_id}>{content}<span className="private-badge"><LockKeyhole size={12} />{spanish ? "Acceso restringido" : "Restricted access"}</span></article>;
+      })}</div> : <div className="team-tournaments-empty"><p>{spanish ? "Todavía no hay participaciones vinculadas. Cuando un organizador invite a este equipo y aceptes el enlace, verás aquí el estado de su edición." : "No linked entries yet. Once an organizer invites this team and you accept the link, its tournament status will appear here."}</p></div>}
     </section>
   </main>;
 }

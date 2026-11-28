@@ -149,13 +149,14 @@ begin
     else stat_key := target_event_type; end if;
     stat_delta := case target_event_type when 'score_2' then 2 when 'score_3' then 3 else 1 end;
   else
-    if target_event_type not in ('run', 'home_run', 'hit', 'rbi', 'walk', 'strikeout', 'error', 'stolen_base') then raise exception 'Unsupported baseball event'; end if;
+    if target_event_type not in ('run', 'home_run', 'hit', 'rbi', 'walk', 'strikeout', 'error', 'stolen_base', 'inning_end') then raise exception 'Unsupported baseball event'; end if;
     if target_event_type = 'run' then points_delta := 1; stat_key := 'runs';
     elsif target_event_type = 'home_run' then
       if coalesce(event_data->>'runs_scored', '1') !~ '^[1-4]$' then raise exception 'A home run must score between one and four runs'; end if;
       points_delta := coalesce(event_data->>'runs_scored', '1')::integer;
       stat_key := 'home_runs';
     else stat_key := target_event_type; end if;
+    if target_event_type = 'inning_end' and target_player_id is not null then raise exception 'An inning marker cannot be assigned to a player'; end if;
   end if;
 
   if target_player_id is not null and not exists (
@@ -196,6 +197,10 @@ begin
       matches_counted = copa_player_statistics.matches_counted + case when new_player_match then 1 else 0 end,
       events_counted = copa_player_statistics.events_counted + 1,
       updated_at = now();
+    if match_row.sport = 'baseball' and target_event_type = 'home_run' then
+      update copa_player_statistics set stats = stats || jsonb_build_object('runs', coalesce((stats->>'runs')::integer, 0) + 1), updated_at = now()
+        where roster_player_id = target_player_id and tournament_id = match_row.tournament_id;
+    end if;
   end if;
   return jsonb_build_object('event_id', event_id, 'score', next_score);
 end;
@@ -298,6 +303,12 @@ begin
       events_counted = greatest(events_counted - 1, 0),
       updated_at = now()
     where roster_player_id = event_row.roster_player_id and tournament_id = match_row.tournament_id;
+    if match_row.sport = 'baseball' and event_row.event_type = 'home_run' then
+      update copa_player_statistics set
+        stats = jsonb_set(stats, '{runs}', to_jsonb(greatest(coalesce((stats->>'runs')::integer, 0) - 1, 0)), true),
+        updated_at = now()
+      where roster_player_id = event_row.roster_player_id and tournament_id = match_row.tournament_id;
+    end if;
   end if;
 
   select

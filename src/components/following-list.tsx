@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { BookmarkX, RotateCw } from "lucide-react";
 import {
+  FOLLOW_STORAGE_KEY,
   readLocalFollows,
   saveLocalFollows,
   type LocalFollow,
@@ -33,7 +34,14 @@ export function FollowingList({ locale, copy }: FollowingListProps) {
     setStorageAvailable(result.persisted);
   }, []);
 
-  useEffect(() => refresh(), [refresh]);
+  useEffect(() => {
+    refresh();
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === FOLLOW_STORAGE_KEY) refresh();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [refresh]);
 
   function remove(tournamentId: string) {
     const next = follows.filter((item) => item.tournamentId !== tournamentId);

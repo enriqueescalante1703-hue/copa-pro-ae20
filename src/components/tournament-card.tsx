@@ -14,7 +14,7 @@ export function TournamentCard({ tournament, locale, viewerTimezone }: Props) {
     ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: viewerTimezone || tournament.timezone_iana || "UTC" })
       .format(new Date(`${tournament.starts_on}T12:00:00Z`))
     : spanish ? "Fecha por anunciar" : "Date to be announced";
-  const live = tournament.status === "active";
+  const live = tournament.isLive === true;
   const path = `/${locale}/${spanish ? "torneos" : "tournaments"}/${tournament.slug}`;
   const followLabels = spanish
     ? { follow: "Seguir torneo", following: "Siguiendo", unavailable: "No se pudo guardar en este navegador." }
@@ -26,7 +26,7 @@ export function TournamentCard({ tournament, locale, viewerTimezone }: Props) {
         <span className={`tournament-sport sport-${tournament.sport}`}>{sportName}</span>
         <span className={live ? "tournament-state is-live" : "tournament-state"}>
           {live && <Radio size={13} />}
-          {live ? spanish ? "EN CURSO" : "IN PROGRESS" : tournament.status === "registration" ? spanish ? "INSCRIPCIÓN ABIERTA" : "REGISTRATION OPEN" : spanish ? "FINALIZADO" : "COMPLETED"}
+          {live ? spanish ? "EN VIVO" : "LIVE NOW" : tournament.status === "active" ? spanish ? "EN CURSO" : "IN PROGRESS" : tournament.status === "registration" ? spanish ? "INSCRIPCIÓN ABIERTA" : "REGISTRATION OPEN" : spanish ? "FINALIZADO" : "COMPLETED"}
         </span>
       </div>
       <Link className="tournament-card-main" href={path}>

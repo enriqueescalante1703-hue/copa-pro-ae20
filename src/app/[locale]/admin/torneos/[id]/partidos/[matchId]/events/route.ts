@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { isLocale } from "@/app/[locale]/dictionaries";
 
-type Body = { eventType?: string; side?: string; playerId?: string; periodLabel?: string; clockSeconds?: number };
+type Body = { eventType?: string; side?: string; playerId?: string; periodLabel?: string; clockSeconds?: number; inningNumber?: number | null; runsScored?: number | null };
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ locale: string; id: string; matchId: string }> }) {
   const { locale, id, matchId } = await params;
@@ -22,6 +22,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const eventData = {
     period_label: typeof body.periodLabel === "string" ? body.periodLabel.slice(0, 30) : null,
     game_clock_seconds: Number.isInteger(body.clockSeconds) && (body.clockSeconds ?? -1) >= 0 ? body.clockSeconds : null,
+    inning_number: Number.isInteger(body.inningNumber) ? body.inningNumber : null,
+    runs_scored: Number.isInteger(body.runsScored) ? body.runsScored : null,
   };
   const { data, error } = await supabase.rpc("copa_record_match_event", {
     target_match_id: matchId,

@@ -75,7 +75,7 @@ export default async function NewTournamentPage({ params, searchParams }: Props)
         <details className="builder-advanced">
           <summary><span><ChevronDown size={16} />{spanish ? "Opciones avanzadas" : "Advanced options"}</span><small>{spanish ? "Desempates y notas" : "Tiebreakers and notes"}</small></summary>
           <div className="advanced-content">
-            <p>{spanish ? "Orden inicial sugerido para desempates. Se puede cambiar por fase." : "Suggested tiebreak order. You can customize this for each stage."}</p>
+            <p>{spanish ? "Este orden se aplica a la tabla de la categoria. Futbol usa 3 puntos por victoria y 1 por empate; juego limpio solo aplica a sus tarjetas." : "This order applies to the category table. Football uses 3 points for a win and 1 for a draw; fair play uses its card events."}</p>
             <div className="advanced-checks">
               {[spanish ? "Enfrentamiento directo" : "Head-to-head", spanish ? "Diferencia de puntos o goles" : "Points or goal difference", spanish ? "Puntos o goles a favor" : "Points or goals scored", spanish ? "Resultado disciplinario" : "Fair play"].map((label, index) => <label key={label}><input type="checkbox" name="tie_breakers" value={["head_to_head", "difference", "scored", "fair_play"][index]} defaultChecked={index < 3} /><span>{label}</span></label>)}
             </div>

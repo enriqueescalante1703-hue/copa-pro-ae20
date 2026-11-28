@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { isLocale } from "@/app/[locale]/dictionaries";
 
-type ReplacementBody = { eventType?: string; side?: string; playerId?: string | null; periodLabel?: string; clockSeconds?: number | null };
+type ReplacementBody = { eventType?: string; side?: string; playerId?: string | null; periodLabel?: string; clockSeconds?: number | null; inningNumber?: number | null; runsScored?: number | null };
 type Body = { reason?: string; replacement?: ReplacementBody | null };
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ locale: string; id: string; matchId: string; eventId: string }> }) {
@@ -31,6 +31,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     replacement_data: replacement ? {
       period_label: typeof replacement.periodLabel === "string" ? replacement.periodLabel.trim().slice(0, 30) : null,
       game_clock_seconds: Number.isInteger(replacement.clockSeconds) && (replacement.clockSeconds ?? -1) >= 0 ? replacement.clockSeconds : null,
+      inning_number: Number.isInteger(replacement.inningNumber) ? replacement.inningNumber : null,
+      runs_scored: Number.isInteger(replacement.runsScored) ? replacement.runsScored : null,
     } : {},
   });
   if (error) return NextResponse.json({ error: "correction_rejected" }, { status: 400 });

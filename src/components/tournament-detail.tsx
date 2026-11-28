@@ -31,11 +31,11 @@ export async function TournamentDetail({ locale, slug, query }: Props) {
 
   const entryIds = (entries ?? []).map((entry) => entry.id);
   const { data: rosterVersions } = entryIds.length && tournament.rosters_public
-    ? await supabase.from("copa_roster_versions").select("id,entry_id").in("entry_id", entryIds).in("status", ["approved", "locked"])
+    ? await supabase.from("copa_roster_versions").select("id,entry_id,version_number").in("entry_id", entryIds).in("status", ["approved", "locked"]).order("version_number", { ascending: false })
     : { data: [] };
   const rosterVersionIds = (rosterVersions ?? []).map((version) => version.id);
   const { data: rosterPlayers } = rosterVersionIds.length
-    ? await supabase.from("copa_roster_players").select("id,roster_version_id,display_name,jersey_number,photo_asset_id").in("roster_version_id", rosterVersionIds).order("jersey_number")
+    ? await supabase.from("copa_roster_players").select("id,player_key,roster_version_id,display_name,jersey_number,photo_asset_id").in("roster_version_id", rosterVersionIds).order("jersey_number")
     : { data: [] };
   const publicPhotoAssetIds = tournament.roster_photos_public
     ? (rosterPlayers ?? []).map((player) => player.photo_asset_id).filter((assetId): assetId is string => Boolean(assetId))
@@ -57,13 +57,15 @@ export async function TournamentDetail({ locale, slug, query }: Props) {
     const name = typeof snapshot.name === "string" ? snapshot.name : entry.provisional_team_name;
     return [entry.id, name || (spanish ? "Equipo" : "Team")];
   }));
+  const latestRosterVersionByEntry = new Map<string, string>();
+  for (const version of rosterVersions ?? []) if (!latestRosterVersionByEntry.has(version.entry_id)) latestRosterVersionByEntry.set(version.entry_id, version.id);
   const { data: standings } = await supabase.from("copa_team_standings")
-    .select("id,category_id,entry_id,group_key,rank,played,wins,draws,losses,sport_totals")
+    .select("id,category_id,entry_id,group_key,rank,played,wins,draws,losses,sport_totals,tiebreak_values")
     .eq("tournament_id", tournament.id).order("group_key").order("rank", { ascending: true });
   const rosterPlayersByEntry = new Map<string, { id: string; name: string; number: number | null; photoUrl?: string }[]>();
   for (const player of rosterPlayers ?? []) {
     const version = (rosterVersions ?? []).find((candidate) => candidate.id === player.roster_version_id);
-    if (!version) continue;
+    if (!version || latestRosterVersionByEntry.get(version.entry_id) !== version.id) continue;
     rosterPlayersByEntry.set(version.entry_id, [...(rosterPlayersByEntry.get(version.entry_id) ?? []), {
       id: player.id, name: player.display_name, number: player.jersey_number,
       photoUrl: player.photo_asset_id ? publicPhotoUrlByAsset.get(player.photo_asset_id) : undefined,
@@ -75,11 +77,20 @@ export async function TournamentDetail({ locale, slug, query }: Props) {
       ? spanish ? { points: "Puntos", rebound: "Rebotes", assist: "Asistencias", steal: "Robos", block: "Bloqueos" } : { points: "Points", rebound: "Rebounds", assist: "Assists", steal: "Steals", block: "Blocks" }
       : spanish ? { runs: "Carreras", home_runs: "Jonrones", hit: "Hits", rbi: "RBI", strikeout: "Ponches" } : { runs: "Runs", home_runs: "Home runs", hit: "Hits", rbi: "RBI", strikeout: "Strikeouts" };
   const primaryStatKey = tournament.sport === "football" ? "goals" : tournament.sport === "basketball" ? "points" : "runs";
-  const topPlayers = (rosterPlayers ?? []).flatMap((player) => {
+  const leaderboard = new Map<string, { id: string; name: string; team: string; stat: number }>();
+  for (const player of rosterPlayers ?? []) {
     const version = (rosterVersions ?? []).find((candidate) => candidate.id === player.roster_version_id);
     const stat = Number(statsByPlayer.get(player.id)?.[primaryStatKey] ?? 0);
-    return version && stat > 0 ? [{ id: player.id, name: player.display_name, team: entryNames.get(version.entry_id) ?? "Team", stat }] : [];
-  }).sort((a, b) => b.stat - a.stat || a.name.localeCompare(b.name)).slice(0, 8);
+    if (!version || stat <= 0) continue;
+    const current = leaderboard.get(player.player_key);
+    leaderboard.set(player.player_key, {
+      id: player.player_key,
+      name: !current || latestRosterVersionByEntry.get(version.entry_id) === version.id ? player.display_name : current.name,
+      team: entryNames.get(version.entry_id) ?? "Team",
+      stat: (current?.stat ?? 0) + stat,
+    });
+  }
+  const topPlayers = [...leaderboard.values()].sort((a, b) => b.stat - a.stat || a.name.localeCompare(b.name)).slice(0, 8);
   const categoryNames = new Map((categories ?? []).map((category) => [category.id, category.name]));
   const path = `/${locale}/${spanish ? "torneos" : "tournaments"}/${tournament.slug}`;
   const matchRows: MatchDisplay[] = (matches ?? []).map((match) => ({
@@ -145,7 +156,7 @@ export async function TournamentDetail({ locale, slug, query }: Props) {
         {matchRows.length ? <LiveMatchList tournamentId={tournament.id} locale={locale} viewerTimezone={viewerTimezone} matches={matchRows} /> : <div className="detail-empty"><Trophy size={20} /><p>{spanish ? "El organizador todavía no ha publicado partidos." : "The organizer has not published matches yet."}</p></div>}
       </section>
 
-      {standings?.length ? <section className="detail-section"><div className="detail-section-heading"><div><p className="section-kicker">{spanish ? "CLASIFICACIÓN" : "STANDINGS"}</p><h2>{spanish ? "Tabla de posiciones" : "League table"}</h2></div></div><div className="standings-group-list">{Array.from(new Set(standings.map((row) => row.group_key))).map((groupKey) => <div className="standings-table-wrap" key={groupKey}>{groupKey !== "overall" && <h3>{spanish ? `Grupo ${groupKey}` : `Group ${groupKey}`}</h3>}<table className="standings-table"><thead><tr><th>#</th><th>{spanish ? "Equipo" : "Team"}</th><th>{spanish ? "PJ" : "P"}</th><th>{spanish ? "G" : "W"}</th><th>{spanish ? "E" : "D"}</th><th>{spanish ? "P" : "L"}</th><th>{spanish ? "A favor" : "Scored"}</th><th>{spanish ? "Diferencia" : "Diff."}</th></tr></thead><tbody>{standings.filter((row) => row.group_key === groupKey).map((row) => { const totals = row.sport_totals && typeof row.sport_totals === "object" ? row.sport_totals as Record<string, unknown> : {}; return <tr key={row.id}><td>{row.rank ?? "—"}</td><th scope="row">{entryNames.get(row.entry_id) ?? (spanish ? "Equipo" : "Team")}</th><td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td><td>{String(totals.scored ?? 0)}</td><td>{String(totals.difference ?? 0)}</td></tr>; })}</tbody></table></div>)}</div></section> : null}
+      {standings?.length ? <section className="detail-section"><div className="detail-section-heading"><div><p className="section-kicker">{spanish ? "CLASIFICACIÓN" : "STANDINGS"}</p><h2>{spanish ? "Tabla de posiciones" : "League table"}</h2></div></div><div className="standings-group-list">{Array.from(new Set(standings.map((row) => row.group_key))).map((groupKey) => <div className="standings-table-wrap" key={groupKey}>{groupKey !== "overall" && <h3>{spanish ? `Grupo ${groupKey}` : `Group ${groupKey}`}</h3>}<table className="standings-table"><thead><tr><th>#</th><th>{spanish ? "Equipo" : "Team"}</th><th>{spanish ? "PJ" : "P"}</th><th>{spanish ? "G" : "W"}</th><th>{spanish ? "E" : "D"}</th><th>{spanish ? "P" : "L"}</th>{tournament.sport === "football" && <th>Pts</th>}<th>{spanish ? "A favor" : "Scored"}</th><th>{spanish ? "Diferencia" : "Diff."}</th></tr></thead><tbody>{standings.filter((row) => row.group_key === groupKey).map((row) => { const totals = row.sport_totals && typeof row.sport_totals === "object" ? row.sport_totals as Record<string, unknown> : {}; const tieValues = row.tiebreak_values && typeof row.tiebreak_values === "object" ? row.tiebreak_values as Record<string, unknown> : {}; return <tr key={row.id}><td>{row.rank ?? "—"}</td><th scope="row">{entryNames.get(row.entry_id) ?? (spanish ? "Equipo" : "Team")}</th><td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td>{tournament.sport === "football" && <td>{String(tieValues.league_points ?? (row.wins * 3 + row.draws))}</td>}<td>{String(totals.scored ?? 0)}</td><td>{String(totals.difference ?? 0)}</td></tr>; })}</tbody></table></div>)}</div></section> : null}
 
       <section className="detail-section">
         <div className="detail-section-heading"><div><p className="section-kicker">{spanish ? "PARTICIPANTES" : "PARTICIPANTS"}</p><h2>{spanish ? "Equipos" : "Teams"}</h2></div></div>
